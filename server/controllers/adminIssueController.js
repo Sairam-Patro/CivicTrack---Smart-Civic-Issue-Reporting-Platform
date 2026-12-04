@@ -226,6 +226,15 @@ export const updateIssuePriority = async (req, res) => {
       ip: req.ip,
     });
 
+    emitEvent('issue:updated', {
+      issueId: issue._id,
+      issueCode: issue.issueCode,
+      title: issue.title,
+      priority: issue.priority,
+      status: issue.status,
+      actor: req.admin.name,
+    });
+
     return res.json({ success: true, message: 'Priority updated successfully.', issue });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
@@ -274,6 +283,15 @@ export const verifyIssue = async (req, res) => {
       targetId: issue.issueCode || issue._id.toString(),
       details: { isVerified, rejectionReason },
       ip: req.ip,
+    });
+
+    emitEvent('issue:verified', {
+      issueId: issue._id,
+      issueCode: issue.issueCode,
+      title: issue.title,
+      isVerified,
+      status: issue.status,
+      actor: req.admin.name,
     });
 
     return res.json({ success: true, message: isVerified ? 'Issue verified.' : 'Issue rejected.', issue });

@@ -5,6 +5,7 @@ import L from 'leaflet';
 import { MapPin, Filter, Search, Eye, AlertTriangle } from 'lucide-react';
 import PriorityBadge from '../components/PriorityBadge';
 import IssueStatusBadge from '../components/IssueStatusBadge';
+import { useAdminSocket } from '../hooks/useAdminSocket';
 
 const createCustomMarker = (color) => {
   return L.divIcon({
@@ -48,6 +49,12 @@ export const AdminMapPage = () => {
   useEffect(() => {
     fetchMapIssues();
   }, [stateFilter, categoryFilter, priorityFilter, statusFilter]);
+
+  useAdminSocket((eventType) => {
+    if (eventType.startsWith('issue:')) {
+      fetchMapIssues();
+    }
+  });
 
   return (
     <div className="space-y-4 h-[calc(100vh-6rem)] flex flex-col">

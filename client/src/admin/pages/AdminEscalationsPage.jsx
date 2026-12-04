@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { AlertTriangle, Clock, ShieldAlert, CheckCircle2, ArrowRight } from 'lucide-react';
+import { useAdminSocket } from '../hooks/useAdminSocket';
 import toast from 'react-hot-toast';
 
 export const AdminEscalationsPage = () => {
@@ -24,6 +25,12 @@ export const AdminEscalationsPage = () => {
   useEffect(() => {
     fetchEscalations();
   }, []);
+
+  useAdminSocket((eventType) => {
+    if (eventType === 'issue:escalated' || eventType === 'issue:resolved') {
+      fetchEscalations();
+    }
+  });
 
   const handleUpdate = async (id, newStatus, notes) => {
     try {

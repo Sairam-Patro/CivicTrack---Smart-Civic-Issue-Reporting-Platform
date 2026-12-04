@@ -1,6 +1,8 @@
 import Issue from '../models/Issue.js';
 import Upvote from '../models/Upvote.js';
 import Comment from '../models/Comment.js';
+import { emitEvent } from '../utils/socket.js';
+import { recordAuditLog } from '../middleware/adminAuthMiddleware.js';
 
 // GET /api/issues
 export const getIssues = async (req, res) => {
@@ -44,15 +46,65 @@ export const getIssueById = async (req, res) => {
 // POST /api/issues
 export const createIssue = async (req, res) => {
   try {
-    const { title, description, category, priority, address, ward, lat, lng } = req.body;
+    const { title, description, category, priority, address, ward, state, district, city, localBody, lat, lng } = req.body;
     const images = req.files?.map(f => `/uploads/${f.filename}`) || [];
 
+    const count = await Issue.countDocuments();
+    const issueCode = `CT-${10433 + count}`;
+
     const issue = await Issue.create({
-      title, description, category, priority,
-      location: { address, ward, coordinates: { lat: Number(lat) || 0, lng: Number(lng) || 0 } },
+      issueCode,
+      title,
+      description,
+      category,
+      priority: priority || 'Medium',
+      status: 'Reported',
+      location: {
+        address,
+        ward: ward || req.user?.ward || 'Ward 12',
+        state: state || req.user?.state || 'Delhi',
+        district: district || req.user?.district || 'New Delhi',
+        city: city || req.user?.city || 'Delhi',
+        localBody: localBody || '',
+        coordinates: { lat: Number(lat) || 28.6139, lng: Number(lng) || 77.2090 },
+      },
       images,
       reportedBy: req.user?._id,
+      reporterName: req.user?.name || 'Citizen',
+      reporterPhone: req.user?.phone || '',
+      timeline: [
+        {
+          action: 'Reported by Citizen',
+          status: 'Reported',
+          performedBy: req.user?.name || 'Citizen',
+          note: 'Complaint submitted via CivicTrack Citizen Portal',
+          timestamp: new Date(),
+        },
+      ],
     });
+
+    await recordAuditLog({
+      admin: { adminId: 'CITIZEN_PORTAL', name: req.user?.name || 'Citizen', role: 'citizen' },
+      action: 'NEW_ISSUE_REPORTED',
+      targetType: 'Issue',
+      targetId: issue.issueCode,
+      details: { title: issue.title, category: issue.category, ward: issue.location?.ward },
+      ip: req.ip,
+    });
+
+    emitEvent('issue:created', {
+      issueId: issue._id,
+      issueCode: issue.issueCode,
+      title: issue.title,
+      category: issue.category,
+      priority: issue.priority,
+      status: issue.status,
+      location: issue.location,
+      actor: req.user?.name || 'Citizen',
+      createdAt: issue.createdAt,
+    });
+
+    emitEvent('dashboard:stats-updated', { type: 'issue:created', issueCode: issue.issueCode });
 
     res.status(201).json(issue);
   } catch (err) {
@@ -68,12 +120,38 @@ export const upvoteIssue = async (req, res) => {
     const existing = await Upvote.findOne({ issue: req.params.id, user: req.user._id });
     if (existing) {
       await existing.deleteOne();
-      await Issue.findByIdAndUpdate(req.params.id, { $inc: { upvoteCount: -1 } });
-      return res.json({ upvoted: false });
+      const updated = await Issue.findByIdAndUpdate(req.params.id, { $inc: { upvoteCount: -1 } }, { new: true });
+      emitEvent('issue:upvoted', {
+        issueId: req.params.id,
+        issueCode: updated?.issueCode,
+        title: updated?.title,
+        upvoteCount: updated?.upvoteCount || 0,
+        upvoted: false,
+      });
+      return res.json({ upvoted: false, upvoteCount: updated?.upvoteCount || 0 });
     }
 
     await Upvote.create({ issue: req.params.id, user: req.user._id });
     const issue = await Issue.findByIdAndUpdate(req.params.id, { $inc: { upvoteCount: 1 } }, { new: true });
+
+    await recordAuditLog({
+      admin: { adminId: 'CITIZEN_PORTAL', name: req.user?.name || 'Citizen', role: 'citizen' },
+      action: 'ISSUE_UPVOTED',
+      targetType: 'Issue',
+      targetId: issue?.issueCode || req.params.id,
+      details: { title: issue?.title, upvoteCount: issue?.upvoteCount },
+      ip: req.ip,
+    });
+
+    emitEvent('issue:upvoted', {
+      issueId: issue._id,
+      issueCode: issue.issueCode,
+      title: issue.title,
+      upvoteCount: issue.upvoteCount,
+      upvoted: true,
+      actor: req.user?.name || 'Citizen',
+    });
+
     res.json({ upvoted: true, upvoteCount: issue.upvoteCount });
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -102,8 +180,27 @@ export const addComment = async (req, res) => {
       text: req.body.text,
       isOfficialResponse: req.user.role !== 'citizen',
     });
-    await Issue.findByIdAndUpdate(req.params.id, { $inc: { commentCount: 1 } });
+    const issue = await Issue.findByIdAndUpdate(req.params.id, { $inc: { commentCount: 1 } }, { new: true });
     await comment.populate('author', 'name role');
+
+    await recordAuditLog({
+      admin: { adminId: 'CITIZEN_PORTAL', name: req.user?.name || 'Citizen', role: 'citizen' },
+      action: 'NEW_COMMENT',
+      targetType: 'Issue',
+      targetId: issue?.issueCode || req.params.id,
+      details: { title: issue?.title, comment: req.body.text },
+      ip: req.ip,
+    });
+
+    emitEvent('issue:commented', {
+      issueId: req.params.id,
+      issueCode: issue?.issueCode,
+      title: issue?.title,
+      actor: req.user?.name || 'Citizen',
+      text: req.body.text,
+      commentCount: issue?.commentCount || 1,
+    });
+
     res.status(201).json(comment);
   } catch (err) {
     res.status(400).json({ message: err.message });

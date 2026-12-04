@@ -331,8 +331,8 @@ export const AdminDashboardPage = () => {
 
       {/* ─── 3. ROW 2: CHARTS & LIVE MAP (Balanced 3-Column Grid) ─────────── */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        {/* Card 1: Issue Trends Overview (Col 5) */}
-        <div className="lg:col-span-5 bg-white rounded-3xl p-5 border border-slate-100 shadow-xs flex flex-col justify-between">
+        {/* Card 1: Issue Trends Overview */}
+        <div className="lg:col-span-6 xl:col-span-5 bg-white rounded-3xl p-5 border border-slate-100 shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-1.5">
               <div className="flex items-center gap-2">
@@ -395,8 +395,8 @@ export const AdminDashboardPage = () => {
           </div>
         </div>
 
-        {/* Card 2: Issues by Category (Col 3.5 - Side by Side Donut + Legend) */}
-        <div className="lg:col-span-3.5 bg-white rounded-3xl p-5 border border-slate-100 shadow-xs flex flex-col justify-between">
+        {/* Card 2: Issues by Category */}
+        <div className="lg:col-span-6 xl:col-span-3 bg-white rounded-3xl p-5 border border-slate-100 shadow-xs flex flex-col justify-between">
           <div className="flex items-center gap-2 mb-2">
             <PieIcon className="w-5 h-5 text-emerald-600" />
             <h3 className="font-extrabold text-sm sm:text-base text-[#102544]">
@@ -404,16 +404,16 @@ export const AdminDashboardPage = () => {
             </h3>
           </div>
 
-          {/* Side-by-Side: Donut on Left, Legend on Right (Matching Image) */}
-          <div className="flex items-center justify-between gap-2 my-auto">
+          {/* Donut + Legend */}
+          <div className="flex flex-col sm:flex-row xl:flex-col 2xl:flex-row items-center justify-between gap-3 my-auto">
             {/* Donut Chart with Centered Total */}
-            <div className="relative w-36 h-36 shrink-0">
+            <div className="relative w-32 h-32 shrink-0">
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
                   <Pie
                     data={categories}
-                    innerRadius={42}
-                    outerRadius={62}
+                    innerRadius={38}
+                    outerRadius={56}
                     paddingAngle={3}
                     dataKey="count"
                   >
@@ -425,7 +425,7 @@ export const AdminDashboardPage = () => {
               </ResponsiveContainer>
 
               <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                <span className="text-base font-black text-[#102544] leading-tight">
+                <span className="text-sm font-black text-[#102544] leading-tight">
                   {totalCategoryCount.toLocaleString()}
                 </span>
                 <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider">
@@ -435,22 +435,22 @@ export const AdminDashboardPage = () => {
             </div>
 
             {/* Vertical Legend List */}
-            <div className="flex-1 space-y-1.5 pl-2">
+            <div className="w-full flex-1 space-y-1.5">
               {categories.slice(0, 5).map((cat) => (
-                <div key={cat.name} className="flex items-center justify-between text-xs">
-                  <span className="flex items-center gap-1.5 text-slate-600 truncate">
+                <div key={cat.name} className="flex items-center justify-between text-xs gap-2">
+                  <span className="flex items-center gap-1.5 text-slate-600 min-w-0">
                     <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: cat.color }}></span>
-                    <span className="truncate max-w-[85px] font-medium">{cat.name}</span>
+                    <span className="truncate font-medium">{cat.name}</span>
                   </span>
-                  <span className="font-black text-[#102544] ml-1">{cat.percentage}%</span>
+                  <span className="font-black text-[#102544] shrink-0">{cat.percentage}%</span>
                 </div>
               ))}
             </div>
           </div>
         </div>
 
-        {/* Card 3: Live Issue Map (Col 3.5) */}
-        <div className="lg:col-span-3.5 bg-white rounded-3xl p-5 border border-slate-100 shadow-xs flex flex-col justify-between">
+        {/* Card 3: Live Issue Map */}
+        <div className="lg:col-span-12 xl:col-span-4 bg-white rounded-3xl p-5 border border-slate-100 shadow-xs flex flex-col justify-between">
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-2">
               <MapIcon className="w-5 h-5 text-emerald-600" />
@@ -520,8 +520,8 @@ export const AdminDashboardPage = () => {
 
       {/* ─── 4. ROW 3: RECENT ACTIVITIES, PERFORMANCE, ESCALATIONS, CIVIC ─── */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-12 gap-5 items-stretch">
-        {/* Card 1: Recent Activities (Col 3.5) */}
-        <div className="xl:col-span-3.5 bg-white rounded-3xl p-5 border border-slate-100 shadow-xs flex flex-col justify-between">
+        {/* Card 1: Recent Activities (Col 3) */}
+        <div className="xl:col-span-3 bg-white rounded-3xl p-5 border border-slate-100 shadow-xs flex flex-col justify-between">
           <div className="flex items-center justify-between mb-3 pb-2 border-b border-slate-100">
             <div className="flex items-center gap-2">
               <Zap className="w-5 h-5 text-amber-500" />
@@ -619,8 +619,8 @@ export const AdminDashboardPage = () => {
           </div>
         </div>
 
-        {/* Card 3: Active Escalations (Col 2.5) */}
-        <div className="xl:col-span-2.5 bg-white rounded-3xl p-5 border border-slate-100 shadow-xs flex flex-col justify-between">
+        {/* Card 3: Active Escalations (Col 3) */}
+        <div className="xl:col-span-3 bg-white rounded-3xl p-5 border border-slate-100 shadow-xs flex flex-col justify-between">
           <div className="flex items-center justify-between mb-3 pb-2 border-b border-slate-100">
             <div className="flex items-center gap-2">
               <AlertTriangle className="w-5 h-5 text-red-500" />

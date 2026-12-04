@@ -21,6 +21,7 @@ import {
 import PriorityBadge from '../components/PriorityBadge';
 import IssueStatusBadge from '../components/IssueStatusBadge';
 import { useAdminAuth } from '../context/AdminAuthContext';
+import { useAdminSocket } from '../hooks/useAdminSocket';
 import toast from 'react-hot-toast';
 
 export const AdminIssuesPage = () => {
@@ -100,6 +101,15 @@ export const AdminIssuesPage = () => {
   useEffect(() => {
     fetchDropdowns();
   }, []);
+
+  // Auto-refresh issues table on real-time socket events
+  useAdminSocket((eventType) => {
+    if (
+      ['issue:created', 'issue:updated', 'issue:status-changed', 'issue:assigned', 'issue:verified', 'issue:upvoted', 'issue:escalated', 'issue:resolved'].includes(eventType)
+    ) {
+      fetchIssues();
+    }
+  });
 
   const handleSearch = (e) => {
     e.preventDefault();

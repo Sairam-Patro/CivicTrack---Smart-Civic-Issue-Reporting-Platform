@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import axios from 'axios';
 import { Search, Bell, Menu, User, LogOut, CheckCircle2 } from 'lucide-react';
 import { useAdminAuth } from '../context/AdminAuthContext';
+import { useAdminSocket } from '../hooks/useAdminSocket';
 
 export const AdminNavbar = ({ setMobileOpen, connected = true }) => {
   const { admin, adminLogout } = useAdminAuth();
@@ -9,6 +11,76 @@ export const AdminNavbar = ({ setMobileOpen, connected = true }) => {
   const [profileDropdown, setProfileDropdown] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [notifDropdown, setNotifDropdown] = useState(false);
+  const [alerts, setAlerts] = useState([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  // Load recent activity as initial alerts
+  useEffect(() => {
+    const loadAlerts = async () => {
+      try {
+        const res = await axios.get('/api/admin/dashboard/recent-activity');
+        if (res.data?.activities) {
+          setAlerts(
+            res.data.activities.slice(0, 8).map((a) => ({
+              id: a.id,
+              title: a.title,
+              subtitle: `${a.actor || 'System'} • ${a.targetId || ''}`,
+              time: new Date(a.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            }))
+          );
+          setUnreadCount(Math.min(res.data.activities.length, 3));
+        }
+      } catch {
+        // ignore
+      }
+    };
+    loadAlerts();
+  }, []);
+
+  // Push incoming Socket.IO events into the live notification bell
+  useAdminSocket((eventType, data) => {
+    let title = `Event: ${eventType}`;
+    let subtitle = data?.issueCode ? `Issue ${data.issueCode}` : 'Live update';
+
+    if (eventType === 'issue:created') {
+      title = `New Issue: ${data.title || data.issueCode}`;
+      subtitle = `${data.location?.ward || 'Ward'} • Reported by ${data.actor || 'Citizen'}`;
+    } else if (eventType === 'issue:status-changed') {
+      title = `Issue ${data.issueCode || ''} → ${data.status}`;
+      subtitle = `Updated by ${data.actor || 'Admin'}`;
+    } else if (eventType === 'issue:assigned') {
+      title = `Issue ${data.issueCode || ''} Assigned`;
+      subtitle = `Assigned to ${data.officer || data.department || 'Department'}`;
+    } else if (eventType === 'issue:escalated') {
+      title = `Escalated: Issue ${data.issueCode || ''}`;
+      subtitle = data.reason || 'SLA threshold breached';
+    } else if (eventType === 'issue:resolved') {
+      title = `Resolved: Issue ${data.issueCode || ''}`;
+      subtitle = `Verified by ${data.verifier || 'Admin'}`;
+    } else if (eventType === 'issue:upvoted') {
+      title = `Upvote on ${data.issueCode || 'Issue'}`;
+      subtitle = `Total upvotes: ${data.upvoteCount}`;
+    } else if (eventType === 'issue:commented') {
+      title = `New Comment on ${data.issueCode || 'Issue'}`;
+      subtitle = `${data.actor || 'Citizen'}: ${data.text || ''}`;
+    } else if (eventType === 'notification:new') {
+      title = `Announcement: ${data.title}`;
+      subtitle = data.message || '';
+    } else if (eventType === 'dashboard:stats-updated') {
+      return;
+    }
+
+    setAlerts((prev) => [
+      {
+        id: Date.now() + Math.random(),
+        title,
+        subtitle,
+        time: 'Just now',
+      },
+      ...prev.slice(0, 14),
+    ]);
+    setUnreadCount((c) => c + 1);
+  });
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
@@ -57,13 +129,18 @@ export const AdminNavbar = ({ setMobileOpen, connected = true }) => {
         {/* Notifications Bell with Badge */}
         <div className="relative">
           <button
-            onClick={() => setNotifDropdown(!notifDropdown)}
-            className="relative p-2 rounded-xl text-slate-600 hover:text-[#102544] hover:bg-slate-100 transition-colors"
+            onClick={() => {
+              setNotifDropdown(!notifDropdown);
+              if (!notifDropdown) setUnreadCount(0);
+            }}
+            className="relative p-2 rounded-xl text-slate-600 hover:text-[#102544] hover:bg-slate-100 transition-colors cursor-pointer"
           >
             <Bell className="w-5 h-5" />
-            <span className="absolute top-1 right-1 w-4 h-4 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center">
-              3
-            </span>
+            {unreadCount > 0 && (
+              <span className="absolute top-1 right-1 min-w-4 h-4 px-1 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center">
+                {unreadCount > 9 ? '9+' : unreadCount}
+              </span>
+            )}
           </button>
 
           {/* Notifications Dropdown */}
@@ -71,36 +148,34 @@ export const AdminNavbar = ({ setMobileOpen, connected = true }) => {
             <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl shadow-xl border border-slate-100 py-3 z-50">
               <div className="px-4 pb-2 border-b border-slate-100 flex items-center justify-between">
                 <h4 className="text-sm font-bold text-[#102544]">Real-time Alerts</h4>
-                <span className="text-[11px] font-semibold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full">
-                  Live
+                <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${connected ? 'text-emerald-600 bg-emerald-50' : 'text-slate-500 bg-slate-100'}`}>
+                  {connected ? 'Live' : 'Offline'}
                 </span>
               </div>
               <div className="max-h-72 overflow-y-auto divide-y divide-slate-50 text-xs">
-                <div className="p-3 hover:bg-slate-50 transition-colors">
-                  <p className="font-semibold text-[#102544]">Critical Drainage Hazard Escalated</p>
-                  <p className="text-slate-500 text-[11px] mt-0.5">Issue #CT-10415 exceeded 48h SLA</p>
-                  <span className="text-[10px] text-slate-400 mt-1 inline-block">2 min ago</span>
-                </div>
-                <div className="p-3 hover:bg-slate-50 transition-colors">
-                  <p className="font-semibold text-[#102544]">New Complaint Verified</p>
-                  <p className="text-slate-500 text-[11px] mt-0.5">Issue #CT-10432 resolution approved</p>
-                  <span className="text-[10px] text-slate-400 mt-1 inline-block">10 min ago</span>
-                </div>
-                <div className="p-3 hover:bg-slate-50 transition-colors">
-                  <p className="font-semibold text-[#102544]">High Tension Wire Flagged</p>
-                  <p className="text-slate-500 text-[11px] mt-0.5">Ludhiana ward 22 alert active</p>
-                  <span className="text-[10px] text-slate-400 mt-1 inline-block">1 hour ago</span>
-                </div>
+                {alerts.length === 0 ? (
+                  <div className="p-4 text-center text-slate-400">No alerts yet. Listening for live events...</div>
+                ) : (
+                  alerts.map((alert) => (
+                    <div key={alert.id} className="p-3 hover:bg-slate-50 transition-colors">
+                      <p className="font-semibold text-[#102544] line-clamp-1">{alert.title}</p>
+                      {alert.subtitle && (
+                        <p className="text-slate-500 text-[11px] mt-0.5 line-clamp-1">{alert.subtitle}</p>
+                      )}
+                      <span className="text-[10px] text-slate-400 mt-1 inline-block">{alert.time}</span>
+                    </div>
+                  ))
+                )}
               </div>
               <div className="px-4 pt-2 border-t border-slate-100 text-center">
                 <button
                   onClick={() => {
                     setNotifDropdown(false);
-                    navigate('/admin/notifications');
+                    navigate('/admin/live');
                   }}
-                  className="text-xs font-semibold text-[#07845F] hover:underline"
+                  className="text-xs font-semibold text-[#07845F] hover:underline cursor-pointer"
                 >
-                  View All Announcements & Alerts
+                  Open Live Issue Monitoring →
                 </button>
               </div>
             </div>

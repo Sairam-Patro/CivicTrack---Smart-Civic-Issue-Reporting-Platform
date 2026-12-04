@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { CheckCircle2, XCircle, MapPin, Eye, ThumbsUp, AlertCircle, ShieldCheck } from 'lucide-react';
 import PriorityBadge from '../components/PriorityBadge';
+import { useAdminSocket } from '../hooks/useAdminSocket';
 import toast from 'react-hot-toast';
 
 export const AdminVerificationPage = () => {
@@ -27,6 +28,12 @@ export const AdminVerificationPage = () => {
   useEffect(() => {
     fetchUnverified();
   }, []);
+
+  useAdminSocket((eventType) => {
+    if (['issue:created', 'issue:verified', 'issue:updated'].includes(eventType)) {
+      fetchUnverified();
+    }
+  });
 
   const handleVerify = async (id, isApproved, reason = '') => {
     try {
