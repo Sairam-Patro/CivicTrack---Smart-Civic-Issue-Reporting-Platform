@@ -2,8 +2,10 @@ import Issue from '../models/Issue.js';
 import Department from '../models/Department.js';
 import Admin from '../models/Admin.js';
 import Escalation from '../models/Escalation.js';
+import Resolution from '../models/Resolution.js';
+import Comment from '../models/Comment.js';
 import { recordAuditLog } from '../middleware/adminAuthMiddleware.js';
-import { emitEvent } from '../utils/socket.js';
+import { emitEvent, emitIssueEvent } from '../utils/socket.js';
 
 // GET /api/admin/issues
 export const getAllIssues = async (req, res) => {
@@ -67,68 +69,114 @@ export const getAllIssues = async (req, res) => {
 // GET /api/admin/issues/:id
 export const getIssueById = async (req, res) => {
   try {
-    const issue = await Issue.findById(req.params.id)
+    const geoFilter = req.geoScopeFilter || {};
+    const issue = await Issue.findOne({ _id: req.params.id, ...geoFilter })
       .populate('reportedBy', 'name email phone avatar')
       .populate('assignedDepartment', 'name code contactEmail contactPhone')
       .populate('assignedOfficer', 'name adminId phone designation');
 
     if (!issue) {
-      return res.status(404).json({ success: false, message: 'Issue record not found.' });
+      return res.status(404).json({ success: false, message: 'Issue record not found or outside your jurisdiction.' });
     }
 
-    return res.json({ success: true, issue });
+    const comments = await Comment.find({ issue: issue._id })
+      .populate('author', 'name role')
+      .sort('createdAt');
+
+    return res.json({ success: true, issue, comments });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }
 };
 
-// PATCH /api/admin/issues/:id/status
+// PATCH /api/admin/issues/:id/status (also /api/issues/:id/status)
 export const updateIssueStatus = async (req, res) => {
   try {
-    const { status, note } = req.body;
-    const issue = await Issue.findById(req.params.id);
-    if (!issue) return res.status(404).json({ success: false, message: 'Issue not found.' });
+    const { status, note, resolutionNotes } = req.body;
+    const allowedStatuses = [
+      'Reported', 'Pending', 'Under Review', 'Assigned', 'Scheduled',
+      'In Progress', 'Resolved', 'Rejected', 'Duplicate', 'Reopened', 'On Hold', 'Closed',
+    ];
+    if (!status || !allowedStatuses.includes(status)) {
+      return res.status(400).json({ success: false, message: 'Invalid or missing status value.' });
+    }
 
+    const geoFilter = req.geoScopeFilter || {};
+    const issue = await Issue.findOne({ _id: req.params.id, ...geoFilter });
+    if (!issue) {
+      return res.status(404).json({ success: false, message: 'Issue not found or outside your jurisdiction.' });
+    }
+
+    const uploadedAfterImages = req.files?.map((f) => `/uploads/${f.filename}`) || [];
     const prevStatus = issue.status;
     issue.status = status;
 
     if (status === 'Resolved') {
       issue.resolvedAt = new Date();
+      const feedbackText = (resolutionNotes || note || '').trim();
+      if (feedbackText) {
+        issue.resolutionNotes = feedbackText;
+      }
+      if (uploadedAfterImages.length > 0) {
+        issue.afterImages = [...(issue.afterImages || []), ...uploadedAfterImages];
+        issue.resolutionEvidence = uploadedAfterImages[0];
+      }
     }
 
     issue.timeline.push({
       action: `Status changed to ${status}`,
       status,
       performedBy: `${req.admin.name} (${req.admin.adminId})`,
-      note: note || `Status updated from ${prevStatus} to ${status}`,
+      note: (resolutionNotes || note || `Status updated from ${prevStatus} to ${status}`).trim(),
       timestamp: new Date(),
     });
 
     await issue.save();
 
+    // Create Resolution record when resolved with feedback or images
+    if (status === 'Resolved') {
+      await Resolution.create({
+        issue: issue._id,
+        issueRef: issue.issueCode || `CT-${issue._id.toString().slice(-5)}`,
+        issueTitle: issue.title,
+        submittedBy: req.admin._id,
+        submitterName: req.admin.name,
+        department: issue.assignedDepartmentName || 'Municipal Administration',
+        beforeImages: issue.images || [],
+        afterImages: issue.afterImages || [],
+        resolutionNotes: issue.resolutionNotes || 'Issue resolved and verified by administrator.',
+        completionDate: issue.resolvedAt,
+        verificationStatus: 'APPROVED',
+        verifiedBy: req.admin._id,
+        verifierName: req.admin.name,
+        verificationNotes: issue.resolutionNotes || 'Resolved directly by administrator.',
+        verifiedAt: issue.resolvedAt,
+      });
+    }
+
     // Audit log
     await recordAuditLog({
       admin: req.admin,
-      action: 'ISSUE_STATUS_UPDATE',
+      action: status === 'Resolved' ? 'ISSUE_RESOLVED' : 'ISSUE_STATUS_UPDATE',
       targetType: 'Issue',
       targetId: issue.issueCode || issue._id.toString(),
-      details: { previousStatus: prevStatus, newStatus: status, note },
+      details: {
+        previousStatus: prevStatus,
+        newStatus: status,
+        note: resolutionNotes || note,
+        afterImagesCount: uploadedAfterImages.length,
+      },
       ip: req.ip,
     });
 
-    // Real-time broadcast
-    emitEvent('issue:updated', {
-      issueId: issue._id,
-      issueCode: issue.issueCode,
-      status: issue.status,
-      updatedAt: issue.updatedAt,
-    });
-
-    emitEvent('issue:status-changed', {
-      issueCode: issue.issueCode,
-      status,
-      actor: req.admin.name,
-    });
+    // Real-time jurisdiction-aware broadcasts
+    emitIssueEvent('issue:updated', issue, { actor: req.admin.name, previousStatus: prevStatus });
+    emitIssueEvent('issue:statusChanged', issue, { actor: req.admin.name, previousStatus: prevStatus });
+    emitIssueEvent('issue:status-changed', issue, { actor: req.admin.name, previousStatus: prevStatus });
+    if (status === 'Resolved') {
+      emitIssueEvent('issue:resolved', issue, { verifier: req.admin.name, resolvedAt: issue.resolvedAt });
+    }
+    emitEvent('dashboard:stats-updated', { type: 'issue:statusChanged', issueCode: issue.issueCode });
 
     return res.json({ success: true, message: 'Issue status updated.', issue });
   } catch (err) {
@@ -140,8 +188,9 @@ export const updateIssueStatus = async (req, res) => {
 export const assignIssue = async (req, res) => {
   try {
     const { departmentId, officerId, note } = req.body;
-    const issue = await Issue.findById(req.params.id);
-    if (!issue) return res.status(404).json({ success: false, message: 'Issue not found.' });
+    const geoFilter = req.geoScopeFilter || {};
+    const issue = await Issue.findOne({ _id: req.params.id, ...geoFilter });
+    if (!issue) return res.status(404).json({ success: false, message: 'Issue not found or outside your jurisdiction.' });
 
     let deptName = '';
     let officerName = '';
@@ -186,11 +235,12 @@ export const assignIssue = async (req, res) => {
       ip: req.ip,
     });
 
-    emitEvent('issue:assigned', {
-      issueCode: issue.issueCode,
+    emitIssueEvent('issue:assigned', issue, {
       department: deptName,
       officer: officerName,
+      actor: req.admin.name,
     });
+    emitIssueEvent('issue:updated', issue, { actor: req.admin.name });
 
     return res.json({ success: true, message: 'Issue assigned successfully.', issue });
   } catch (err) {
@@ -319,6 +369,53 @@ export const addAdminNote = async (req, res) => {
     await issue.save();
 
     return res.json({ success: true, message: 'Internal note recorded.', adminNotes: issue.adminNotes });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+// POST /api/admin/issues/:id/comments
+export const addAdminComment = async (req, res) => {
+  try {
+    const { text } = req.body;
+    if (!text || !text.trim()) {
+      return res.status(400).json({ success: false, message: 'Comment text is required.' });
+    }
+
+    const geoFilter = req.geoScopeFilter || {};
+    const issue = await Issue.findOne({ _id: req.params.id, ...geoFilter });
+    if (!issue) {
+      return res.status(404).json({ success: false, message: 'Issue not found or outside your jurisdiction.' });
+    }
+
+    const comment = await Comment.create({
+      issue: issue._id,
+      authorName: req.admin.name,
+      authorRole: req.admin.role,
+      text: text.trim(),
+      isOfficialResponse: true,
+    });
+
+    issue.commentCount = (issue.commentCount || 0) + 1;
+    await issue.save();
+
+    await recordAuditLog({
+      admin: req.admin,
+      action: 'ADMIN_OFFICIAL_COMMENT',
+      targetType: 'Issue',
+      targetId: issue.issueCode || issue._id.toString(),
+      details: { text: text.trim() },
+      ip: req.ip,
+    });
+
+    emitIssueEvent('issue:commented', issue, {
+      actor: req.admin.name,
+      text: text.trim(),
+      commentCount: issue.commentCount,
+      comment,
+    });
+
+    return res.status(201).json({ success: true, comment });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }

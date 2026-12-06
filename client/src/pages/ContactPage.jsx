@@ -40,7 +40,7 @@ export default function ContactPage() {
               {[
                 { icon: <Mail size={20} />, label: 'Email', value: 'support@civictrack.in', color: '#07845F' },
                 { icon: <Phone size={20} />, label: 'Phone', value: '+91 98765 43210', color: '#E95532' },
-                { icon: <MapPin size={20} />, label: 'Location', value: 'Brahmapur, Odisha, India', color: '#7c3aed' },
+                { icon: <MapPin size={20} />, label: 'Location', value: 'Patna, Bihar, India', color: '#7c3aed' },
               ].map((c, i) => (
                 <div key={i} style={{ background: '#fff', borderRadius: '16px', padding: '1.25rem', boxShadow: '0 2px 12px rgba(16,37,68,0.07)', display: 'flex', gap: '1rem', alignItems: 'flex-start' }}>
                   <div style={{ width: '44px', height: '44px', borderRadius: '50%', background: `${c.color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', color: c.color, flexShrink: 0 }}>{c.icon}</div>

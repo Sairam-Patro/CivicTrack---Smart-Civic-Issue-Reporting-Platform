@@ -330,18 +330,44 @@ export const getActiveEscalations = async (req, res) => {
 export const getMapIssues = async (req, res) => {
   try {
     const geoFilter = req.geoScopeFilter || {};
-    const { state, district, category, priority, status } = req.query;
+    const { state, district, city, ward, category, priority, status, q, startDate, endDate } = req.query;
 
     const query = { ...geoFilter };
-    if (state && state !== 'All') query['location.state'] = state;
-    if (district && district !== 'All') query['location.district'] = district;
+    if (state && state !== 'All') query['location.state'] = new RegExp(`^${state}$`, 'i');
+    if (district && district !== 'All') query['location.district'] = new RegExp(district, 'i');
+    if (city && city !== 'All') query['location.city'] = new RegExp(city, 'i');
+    if (ward && ward !== 'All') query['location.ward'] = new RegExp(ward, 'i');
     if (category && category !== 'All') query.category = category;
     if (priority && priority !== 'All') query.priority = priority;
     if (status && status !== 'All') query.status = status;
 
+    if (startDate || endDate) {
+      query.createdAt = {};
+      if (startDate) query.createdAt.$gte = new Date(startDate);
+      if (endDate) {
+        const end = new Date(endDate);
+        end.setHours(23, 59, 59, 999);
+        query.createdAt.$lte = end;
+      }
+    }
+
+    if (q && q.trim()) {
+      const regex = new RegExp(q.trim(), 'i');
+      query.$or = [
+        { title: regex },
+        { issueCode: regex },
+        { 'location.address': regex },
+        { 'location.ward': regex },
+        { 'location.city': regex },
+        { 'location.district': regex },
+      ];
+    }
+
     const issues = await Issue.find(query)
-      .select('issueCode title category priority status location images upvoteCount assignedOfficerName createdAt')
-      .limit(200);
+      .populate('reportedBy', 'name email phone')
+      .select('issueCode title description category priority status location geoLocation images upvoteCount commentCount reporterName reporterPhone assignedDepartmentName assignedOfficerName createdAt updatedAt')
+      .sort('-createdAt')
+      .limit(300);
 
     return res.json({ success: true, count: issues.length, issues });
   } catch (err) {

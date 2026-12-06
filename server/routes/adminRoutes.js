@@ -1,4 +1,6 @@
 import express from 'express';
+import multer from 'multer';
+import path from 'path';
 import {
   adminLogin,
   adminLogout,
@@ -22,6 +24,7 @@ import {
   updateIssuePriority,
   verifyIssue,
   addAdminNote,
+  addAdminComment,
   escalateIssue,
 } from '../controllers/adminIssueController.js';
 import {
@@ -54,6 +57,22 @@ import {
 
 const router = express.Router();
 
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => cb(null, 'uploads/'),
+  filename: (req, file, cb) => {
+    const ext = path.extname(file.originalname);
+    cb(null, `resolution_${Date.now()}_${Math.round(Math.random() * 1e6)}${ext}`);
+  },
+});
+const uploadResolutionImages = multer({
+  storage,
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    if (file.mimetype.startsWith('image/')) cb(null, true);
+    else cb(new Error('Only image files are allowed'));
+  },
+});
+
 // ─── AUTHENTICATION (PUBLIC ADMIN ROUTES) ───────────────────────────────────
 router.post('/auth/login', adminLogin);
 router.post('/auth/logout', adminLogout);
@@ -80,11 +99,12 @@ router.get('/dashboard/map-issues', getMapIssues);
 // ─── ISSUE MANAGEMENT ────────────────────────────────────────────────────────
 router.get('/issues', getAllIssues);
 router.get('/issues/:id', getIssueById);
-router.patch('/issues/:id/status', updateIssueStatus);
+router.patch('/issues/:id/status', uploadResolutionImages.array('afterImages', 5), updateIssueStatus);
 router.patch('/issues/:id/assign', assignIssue);
 router.patch('/issues/:id/priority', updateIssuePriority);
 router.post('/issues/:id/verify', verifyIssue);
 router.post('/issues/:id/notes', addAdminNote);
+router.post('/issues/:id/comments', addAdminComment);
 router.post('/issues/:id/escalate', escalateIssue);
 
 // ─── DEPARTMENTS ─────────────────────────────────────────────────────────────

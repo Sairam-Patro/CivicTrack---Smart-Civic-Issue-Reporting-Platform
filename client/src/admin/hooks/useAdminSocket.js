@@ -74,6 +74,7 @@ export const useAdminSocket = (onEventReceived = null) => {
       socketInstance = io(socketUrl, {
         withCredentials: true,
         transports: ['websocket', 'polling'],
+        auth: { token, role: 'admin' },
         reconnectionAttempts: 10,
         reconnectionDelay: 1000,
       });
@@ -109,6 +110,10 @@ export const useAdminSocket = (onEventReceived = null) => {
           style: { borderRadius: '10px', background: '#102544', color: '#fff' },
         });
         notifySubscribers('issue:status-changed', data);
+      });
+
+      socketInstance.on('issue:statusChanged', (data) => {
+        notifySubscribers('issue:statusChanged', data);
       });
 
       socketInstance.on('issue:assigned', (data) => {

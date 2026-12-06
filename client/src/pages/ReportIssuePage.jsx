@@ -1,20 +1,124 @@
-import { useState, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useState, useRef, useEffect } from 'react';
+import { useNavigate, Link } from 'react-router-dom';
+import { MapContainer, TileLayer, Marker, useMapEvents, useMap } from 'react-leaflet';
+import L from 'leaflet';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
-import { Camera, MapPin, Tag, AlertTriangle, Upload, CheckCircle } from 'lucide-react';
+import { Camera, MapPin, Tag, Upload, CheckCircle, Crosshair, Navigation } from 'lucide-react';
+
+delete L.Icon.Default.prototype._getIconUrl;
+L.Icon.Default.mergeOptions({
+  iconRetinaUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon-2x.png',
+  iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon.png',
+  shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png',
+});
+
+function MapRecenter({ lat, lng }) {
+  const map = useMap();
+  useEffect(() => {
+    if (lat && lng) {
+      map.setView([lat, lng], Math.max(map.getZoom(), 13));
+    }
+  }, [lat, lng, map]);
+  return null;
+}
+
+function LocationPickerMarker({ position, onSelect }) {
+  useMapEvents({
+    click(e) {
+      onSelect(Number(e.latlng.lat.toFixed(6)), Number(e.latlng.lng.toFixed(6)));
+    },
+  });
+  return position ? <Marker position={position} /> : null;
+}
 
 const CATEGORIES = ['Potholes', 'Garbage', 'Streetlights', 'Drainage', 'Water Supply', 'Encroachments', 'Other'];
 const PRIORITIES = ['Low', 'Medium', 'High'];
 
 export default function ReportIssuePage() {
-  const [form, setForm] = useState({ title: '', description: '', category: '', priority: 'Medium', address: '', ward: '', lat: '', lng: '' });
+  const [form, setForm] = useState({
+    title: '', description: '', category: '', priority: 'Medium',
+    address: '', ward: '', state: 'Delhi', district: 'New Delhi', city: 'Delhi',
+    lat: 28.6139, lng: 77.2090,
+  });
+  const [gpsStatus, setGpsStatus] = useState('idle'); // idle | locating | captured | denied
+  const [gpsMessage, setGpsMessage] = useState('Click the map to pin exact location or capture GPS.');
   const [images, setImages] = useState([]);
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
   const fileRef = useRef();
   const navigate = useNavigate();
+
+  const reverseGeocode = async (lat, lng) => {
+    try {
+      setGpsMessage(`Fetching address for (${lat}, ${lng})...`);
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&addressdetails=1`,
+        { headers: { Accept: 'application/json' } }
+      );
+      if (!res.ok) throw new Error('Geocoding failed');
+      const data = await res.json();
+      const addr = data.address || {};
+
+      const streetParts = [
+        addr.house_number,
+        addr.road || addr.pedestrian || addr.footway,
+        addr.neighbourhood || addr.suburb || addr.residential || addr.quarter,
+      ].filter(Boolean);
+
+      const formattedAddress = streetParts.length > 0
+        ? streetParts.join(', ')
+        : (data.display_name ? data.display_name.split(',').slice(0, 3).join(',').trim() : `${lat}, ${lng}`);
+
+      const city = addr.city || addr.town || addr.village || addr.municipality || '';
+      const district = addr.state_district || addr.county || city || '';
+      const state = addr.state || '';
+      const ward = addr.suburb || addr.city_district || addr.quarter || '';
+
+      setForm(f => ({
+        ...f,
+        lat,
+        lng,
+        address: formattedAddress || f.address,
+        city: city || f.city,
+        district: district || f.district,
+        state: state || f.state,
+        ward: ward || f.ward,
+      }));
+      setGpsMessage(`Location & address captured: ${formattedAddress}`);
+    } catch {
+      setGpsMessage(`Coordinates captured (${lat}, ${lng}). Enter address manually if needed.`);
+    }
+  };
+
+  const captureGPS = () => {
+    if (!navigator.geolocation) {
+      setGpsStatus('denied');
+      setGpsMessage('Browser geolocation is not supported. Please click on the map to pick location manually.');
+      return;
+    }
+    setGpsStatus('locating');
+    setGpsMessage('Requesting GPS coordinates...');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        setForm(f => ({ ...f, lat, lng }));
+        setGpsStatus('captured');
+        reverseGeocode(lat, lng);
+      },
+      () => {
+        setGpsStatus('denied');
+        setGpsMessage('GPS permission denied or unavailable. Click anywhere on the map below to set location manually.');
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  };
+
+  useEffect(() => {
+    captureGPS();
+  }, []);
 
   function validate() {
     const e = {};
@@ -52,7 +156,7 @@ export default function ReportIssuePage() {
         throw new Error(d.message || 'Failed to submit');
       }
       setSuccess(true);
-      setTimeout(() => navigate('/issues'), 2500);
+      setTimeout(() => navigate('/map'), 2200);
     } catch (err) {
       setErrors({ global: err.message });
     } finally {
@@ -66,7 +170,8 @@ export default function ReportIssuePage() {
       <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: '1rem', padding: '2rem' }}>
         <CheckCircle size={64} style={{ color: '#07845F' }} />
         <h2 style={{ fontWeight: 800, fontSize: '1.6rem', color: '#102544' }}>Issue Reported Successfully!</h2>
-        <p style={{ color: '#5a6a7e' }}>Redirecting you to issues list...</p>
+        <p style={{ color: '#5a6a7e' }}>Your issue is now live on the CivicTrack Map. Redirecting...</p>
+        <Link to="/map" className="btn btn-green">View on Live Issue Map →</Link>
       </div>
       <Footer />
     </div>
@@ -129,9 +234,37 @@ export default function ReportIssuePage() {
 
             {/* Location */}
             <div className="card" style={{ marginBottom: '1.5rem' }}>
-              <h3 style={{ fontWeight: 700, color: '#102544', marginBottom: '1.25rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <MapPin size={18} style={{ color: '#07845F' }} /> Location
-              </h3>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
+                <h3 style={{ fontWeight: 700, color: '#102544', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 }}>
+                  <MapPin size={18} style={{ color: '#07845F' }} /> Location & GPS Pin
+                </h3>
+                <button
+                  type="button"
+                  onClick={captureGPS}
+                  style={{
+                    display: 'inline-flex', alignItems: 'center', gap: '0.4rem',
+                    padding: '0.45rem 0.9rem', borderRadius: '8px',
+                    background: '#f0fdf4', border: '1.5px solid #07845F',
+                    color: '#07845F', fontSize: '0.8rem', fontWeight: 700, cursor: 'pointer',
+                  }}
+                >
+                  <Crosshair size={14} />
+                  {gpsStatus === 'locating' ? 'Locating...' : 'Use My GPS Location'}
+                </button>
+              </div>
+
+              <div style={{
+                padding: '0.6rem 0.85rem', borderRadius: '8px', marginBottom: '1rem',
+                fontSize: '0.8rem', fontWeight: 500,
+                background: gpsStatus === 'captured' ? '#f0fdf4' : gpsStatus === 'denied' ? '#fff7ed' : '#f8fafc',
+                color: gpsStatus === 'captured' ? '#15803d' : gpsStatus === 'denied' ? '#c2410c' : '#475569',
+                border: `1px solid ${gpsStatus === 'captured' ? '#bbf7d0' : gpsStatus === 'denied' ? '#fed7aa' : '#e2e8f0'}`,
+                display: 'flex', alignItems: 'center', gap: '0.45rem',
+              }}>
+                <Navigation size={14} />
+                <span>{gpsMessage}</span>
+              </div>
+
               <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                 <div>
                   <label style={{ fontSize: '0.85rem', fontWeight: 600, color: '#102544', display: 'block', marginBottom: '0.35rem' }}>Address / Landmark *</label>
@@ -140,11 +273,61 @@ export default function ReportIssuePage() {
                     style={{ width: '100%', border: `1.5px solid ${errors.address ? '#ef4444' : '#e2e8f0'}`, borderRadius: '10px', padding: '0.7rem 0.9rem', fontSize: '0.9rem', fontFamily: 'Inter,sans-serif', outline: 'none', color: '#102544' }} />
                   {errors.address && <span style={{ fontSize: '0.76rem', color: '#ef4444' }}>{errors.address}</span>}
                 </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                  <div>
+                    <label style={{ fontSize: '0.85rem', fontWeight: 600, color: '#102544', display: 'block', marginBottom: '0.35rem' }}>Ward / Panchayat</label>
+                    <input value={form.ward} onChange={e => setForm(f => ({ ...f, ward: e.target.value }))}
+                      placeholder="e.g. Ward No. 12"
+                      style={{ width: '100%', border: '1.5px solid #e2e8f0', borderRadius: '10px', padding: '0.7rem 0.9rem', fontSize: '0.9rem', fontFamily: 'Inter,sans-serif', outline: 'none', color: '#102544' }} />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '0.85rem', fontWeight: 600, color: '#102544', display: 'block', marginBottom: '0.35rem' }}>City / Town</label>
+                    <input value={form.city} onChange={e => setForm(f => ({ ...f, city: e.target.value }))}
+                      placeholder="e.g. New Delhi"
+                      style={{ width: '100%', border: '1.5px solid #e2e8f0', borderRadius: '10px', padding: '0.7rem 0.9rem', fontSize: '0.9rem', fontFamily: 'Inter,sans-serif', outline: 'none', color: '#102544' }} />
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                  <div>
+                    <label style={{ fontSize: '0.85rem', fontWeight: 600, color: '#102544', display: 'block', marginBottom: '0.35rem' }}>State / UT</label>
+                    <input value={form.state} onChange={e => setForm(f => ({ ...f, state: e.target.value }))}
+                      placeholder="e.g. Delhi"
+                      style={{ width: '100%', border: '1.5px solid #e2e8f0', borderRadius: '10px', padding: '0.7rem 0.9rem', fontSize: '0.9rem', fontFamily: 'Inter,sans-serif', outline: 'none', color: '#102544' }} />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '0.85rem', fontWeight: 600, color: '#102544', display: 'block', marginBottom: '0.35rem' }}>District</label>
+                    <input value={form.district} onChange={e => setForm(f => ({ ...f, district: e.target.value }))}
+                      placeholder="e.g. New Delhi"
+                      style={{ width: '100%', border: '1.5px solid #e2e8f0', borderRadius: '10px', padding: '0.7rem 0.9rem', fontSize: '0.9rem', fontFamily: 'Inter,sans-serif', outline: 'none', color: '#102544' }} />
+                  </div>
+                </div>
+
+                {/* Interactive Map Pin Picker */}
                 <div>
-                  <label style={{ fontSize: '0.85rem', fontWeight: 600, color: '#102544', display: 'block', marginBottom: '0.35rem' }}>Ward / Panchayat</label>
-                  <input value={form.ward} onChange={e => setForm(f => ({ ...f, ward: e.target.value }))}
-                    placeholder="e.g. Ward No. 12"
-                    style={{ width: '100%', border: '1.5px solid #e2e8f0', borderRadius: '10px', padding: '0.7rem 0.9rem', fontSize: '0.9rem', fontFamily: 'Inter,sans-serif', outline: 'none', color: '#102544' }} />
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
+                    <label style={{ fontSize: '0.85rem', fontWeight: 600, color: '#102544' }}>
+                      Pin Exact Location on Map (Click to move pin)
+                    </label>
+                    <span style={{ fontSize: '0.75rem', fontFamily: 'monospace', color: '#07845F', fontWeight: 700 }}>
+                      {form.lat}, {form.lng}
+                    </span>
+                  </div>
+                  <div style={{ height: '240px', borderRadius: '12px', overflow: 'hidden', border: '1.5px solid #e2e8f0' }}>
+                    <MapContainer center={[form.lat, form.lng]} zoom={13} style={{ width: '100%', height: '100%' }} scrollWheelZoom>
+                      <TileLayer attribution='&copy; OpenStreetMap' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+                      <MapRecenter lat={form.lat} lng={form.lng} />
+                      <LocationPickerMarker
+                        position={[form.lat, form.lng]}
+                        onSelect={(lat, lng) => {
+                          setForm(f => ({ ...f, lat, lng }));
+                          setGpsStatus('captured');
+                          reverseGeocode(lat, lng);
+                        }}
+                      />
+                    </MapContainer>
+                  </div>
                 </div>
               </div>
             </div>

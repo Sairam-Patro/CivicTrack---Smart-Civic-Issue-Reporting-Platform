@@ -36,7 +36,7 @@ export const AdminSidebar = ({ mobileOpen, setMobileOpen }) => {
     { name: 'Dashboard', path: '/admin/dashboard', icon: LayoutDashboard },
     { name: 'Live Issue Monitoring', path: '/admin/live', icon: Radio },
     { name: 'All Complaints', path: '/admin/issues', icon: FileText },
-    { name: 'Map Monitoring', path: '/admin/map', icon: MapPin },
+    { name: 'Live Issue Map', path: '/admin/map', icon: MapPin },
     { name: 'Issue Verification', path: '/admin/verification', icon: CheckCircle2 },
     { name: 'Department Management', path: '/admin/departments', icon: Building2 },
     { name: 'Officer Management', path: '/admin/officers', icon: UserCheck },

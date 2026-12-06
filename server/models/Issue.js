@@ -29,6 +29,18 @@ const issueSchema = new mongoose.Schema(
         lng: { type: Number, default: 77.2090 },
       },
     },
+    geoLocation: {
+      type: {
+        type: String,
+        enum: ['Point'],
+        default: 'Point',
+      },
+      // GeoJSON order: [longitude, latitude]
+      coordinates: {
+        type: [Number],
+        default: [77.2090, 28.6139],
+      },
+    },
     priority: {
       type: String,
       enum: ['Low', 'Medium', 'High', 'Critical'],
@@ -99,8 +111,36 @@ const issueSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// Keep GeoJSON geoLocation [lng, lat] and location.coordinates { lat, lng } in sync
+issueSchema.pre('save', function () {
+  const geoCoords = this.geoLocation?.coordinates;
+  const legacyLat = this.location?.coordinates?.lat;
+  const legacyLng = this.location?.coordinates?.lng;
+
+  const isValidCoord = (lat, lng) =>
+    typeof lat === 'number' &&
+    typeof lng === 'number' &&
+    !Number.isNaN(lat) &&
+    !Number.isNaN(lng) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180;
+
+  if (Array.isArray(geoCoords) && geoCoords.length === 2 && isValidCoord(geoCoords[1], geoCoords[0])) {
+    if (!this.location) this.location = {};
+    this.location.coordinates = { lat: geoCoords[1], lng: geoCoords[0] };
+  } else if (isValidCoord(legacyLat, legacyLng)) {
+    this.geoLocation = { type: 'Point', coordinates: [legacyLng, legacyLat] };
+  } else {
+    this.geoLocation = { type: 'Point', coordinates: [77.2090, 28.6139] };
+    if (!this.location) this.location = {};
+    this.location.coordinates = { lat: 28.6139, lng: 77.2090 };
+  }
+});
+
 // Indexes
-issueSchema.index({ 'location.coordinates': '2dsphere' });
+issueSchema.index({ geoLocation: '2dsphere' });
 issueSchema.index({ category: 1 });
 issueSchema.index({ 'location.state': 1 });
 issueSchema.index({ 'location.district': 1 });

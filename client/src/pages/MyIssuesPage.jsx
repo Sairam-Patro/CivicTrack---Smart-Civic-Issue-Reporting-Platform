@@ -102,7 +102,10 @@ export default function MyIssuesPage() {
                 )}
               </p>
             </div>
-            <div style={{ display: 'flex', gap: '0.6rem' }}>
+            <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+              <Link to="/map" className="btn btn-green" style={{ padding: '0.5rem 1rem', fontSize: '0.84rem' }}>
+                <MapPin size={14} /> Live Issue Map
+              </Link>
               <button
                 onClick={() => fetchIssues()}
                 style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.5rem 0.85rem', borderRadius: '8px', border: '1.5px solid #e2e8f0', background: '#fff', color: '#5a6a7e', fontSize: '0.82rem', fontWeight: 600, cursor: 'pointer', fontFamily: 'Inter, sans-serif' }}

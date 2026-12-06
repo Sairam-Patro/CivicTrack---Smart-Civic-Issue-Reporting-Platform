@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { io } from 'socket.io-client';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import { MapPin, ThumbsUp, MessageCircle, Search, RefreshCw, AlertCircle, Filter } from 'lucide-react';
@@ -65,10 +66,32 @@ export default function IssuesPage() {
     fetchIssues();
   }, [fetchIssues]);
 
-  // Polling every 30s (silent)
+  // Polling every 30s (silent) + Real-time Socket.IO updates
   useEffect(() => {
     const timer = setInterval(() => fetchIssues(true), POLL_MS);
-    return () => clearInterval(timer);
+
+    const socketUrl =
+      window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
+        ? 'http://localhost:5000'
+        : window.location.origin;
+
+    const socket = io(socketUrl, {
+      withCredentials: true,
+      transports: ['websocket', 'polling'],
+    });
+
+    const refreshSilent = () => fetchIssues(true);
+    socket.on('issue:created', refreshSilent);
+    socket.on('issue:updated', refreshSilent);
+    socket.on('issue:statusChanged', refreshSilent);
+    socket.on('issue:resolved', refreshSilent);
+    socket.on('issue:upvoted', refreshSilent);
+    socket.on('issue:commented', refreshSilent);
+
+    return () => {
+      clearInterval(timer);
+      socket.disconnect();
+    };
   }, [fetchIssues]);
 
   // Reset page when filter changes

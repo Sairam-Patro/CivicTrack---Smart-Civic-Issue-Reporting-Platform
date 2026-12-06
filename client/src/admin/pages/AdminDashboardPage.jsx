@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import {
@@ -123,8 +123,16 @@ export const AdminDashboardPage = () => {
 
   const [mapIssues, setMapIssues] = useState([]);
   const [timeRange, setTimeRange] = useState('30');
+  const [now, setNow] = useState(() => new Date());
+  const [lastSynced, setLastSynced] = useState(() => new Date());
 
-  const fetchDashboardData = async () => {
+  // Live ticking clock (updates every second)
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const fetchDashboardData = useCallback(async () => {
     try {
       const [statsRes, trendsRes, catRes, deptRes, actRes, escRes, mapRes] = await Promise.all([
         axios.get('/api/admin/dashboard/stats'),
@@ -137,49 +145,65 @@ export const AdminDashboardPage = () => {
       ]);
 
       if (statsRes.data?.stats) {
+        const s = statsRes.data.stats;
         setStats((prev) => ({
           ...prev,
-          ...statsRes.data.stats,
-          totalCitizens: statsRes.data.stats.totalCitizens > 0 ? statsRes.data.stats.totalCitizens.toLocaleString() : '10,000+',
-          totalIssues: statsRes.data.stats.totalIssues > 0 ? statsRes.data.stats.totalIssues.toLocaleString() : '5,680',
-          pendingIssues: statsRes.data.stats.pendingIssues > 0 ? statsRes.data.stats.pendingIssues.toLocaleString() : '1,420',
-          resolvedIssues: statsRes.data.stats.resolvedIssues > 0 ? statsRes.data.stats.resolvedIssues.toLocaleString() : '3,120',
-          localBodiesCount: statsRes.data.stats.localBodiesCount || '320',
-          escalatedIssues: statsRes.data.stats.escalatedIssues > 0 ? statsRes.data.stats.escalatedIssues : '87',
+          ...s,
+          totalCitizens: (s.totalCitizens ?? 0).toLocaleString(),
+          totalIssues: (s.totalIssues ?? 0).toLocaleString(),
+          pendingIssues: (s.pendingIssues ?? 0).toLocaleString(),
+          resolvedIssues: (s.resolvedIssues ?? 0).toLocaleString(),
+          localBodiesCount: (s.localBodiesCount ?? 0).toLocaleString(),
+          escalatedIssues: (s.escalatedIssues ?? 0).toLocaleString(),
         }));
       }
 
       if (trendsRes.data?.trends && trendsRes.data.trends.length > 0) setTrends(trendsRes.data.trends);
       if (catRes.data?.categories && catRes.data.categories.length > 0) {
         setCategories(catRes.data.categories);
-        if (catRes.data.total) setTotalCategoryCount(catRes.data.total);
+        if (catRes.data.total !== undefined) setTotalCategoryCount(catRes.data.total);
       }
       if (deptRes.data?.departments && deptRes.data.departments.length > 0) {
         setDepartments(deptRes.data.departments);
         setOverallScore(deptRes.data.overallPerformance || 92);
       }
-      if (actRes.data?.activities && actRes.data.activities.length > 0) {
+      if (actRes.data?.activities) {
         setActivities(actRes.data.activities.map((a, i) => ({
           id: a.id || i,
           icon: a.icon,
           title: a.title,
           targetId: a.targetId,
-          timeText: new Date(a.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          timeText: new Date(a.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
         })));
       }
-      if (escRes.data?.escalations && escRes.data.escalations.length > 0) setEscalations(escRes.data.escalations);
-      if (mapRes.data?.issues && mapRes.data.issues.length > 0) setMapIssues(mapRes.data.issues);
+      if (escRes.data?.escalations) setEscalations(escRes.data.escalations);
+      if (mapRes.data?.issues) setMapIssues(mapRes.data.issues);
+      setLastSynced(new Date());
     } catch (err) {
       console.warn('Dashboard live fetch:', err?.message);
     }
-  };
+  }, [timeRange]);
 
   useEffect(() => {
     fetchDashboardData();
-  }, [timeRange]);
+  }, [fetchDashboardData]);
 
-  useAdminSocket(() => {
+  const { connected } = useAdminSocket(() => {
     fetchDashboardData();
+  });
+
+  const formattedDate = now.toLocaleDateString('en-IN', {
+    weekday: 'short',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+
+  const formattedTime = now.toLocaleTimeString('en-IN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true,
   });
 
   return (
@@ -200,7 +224,12 @@ export const AdminDashboardPage = () => {
             <div className="flex flex-wrap items-center gap-2 mt-4">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-white text-slate-700 border border-slate-200 shadow-2xs">
                 <Calendar className="w-3.5 h-3.5 text-slate-500" />
-                Mon, 28 Apr 2025
+                {formattedDate}
+              </span>
+
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-white text-[#102544] border border-slate-200 shadow-2xs font-mono">
+                <Clock className="w-3.5 h-3.5 text-[#07845F]" />
+                {formattedTime}
               </span>
 
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-white text-slate-700 border border-slate-200 shadow-2xs">
@@ -208,9 +237,12 @@ export const AdminDashboardPage = () => {
                 {admin?.state && admin.state !== 'National' ? admin.state : 'India'}
               </span>
 
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-[#07845F]/15 text-[#07845F] border border-[#07845F]/30">
-                <Activity className="w-3.5 h-3.5 text-[#07845F]" />
-                Live Dashboard
+              <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold border ${connected ? 'bg-[#07845F]/15 text-[#07845F] border-[#07845F]/30' : 'bg-amber-50 text-amber-700 border-amber-200'}`}>
+                <span className={`w-2 h-2 rounded-full ${connected ? 'bg-[#07845F] animate-pulse' : 'bg-amber-500'}`}></span>
+                {connected ? 'Live Dashboard' : 'Syncing...'}
+                <span className="text-[10px] font-mono opacity-75 ml-1">
+                  (Synced {lastSynced.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })})
+                </span>
               </span>
             </div>
           </div>

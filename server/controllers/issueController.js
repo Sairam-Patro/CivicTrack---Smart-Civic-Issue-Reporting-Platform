@@ -1,8 +1,99 @@
 import Issue from '../models/Issue.js';
 import Upvote from '../models/Upvote.js';
 import Comment from '../models/Comment.js';
-import { emitEvent } from '../utils/socket.js';
+import { emitEvent, emitIssueEvent } from '../utils/socket.js';
 import { recordAuditLog } from '../middleware/adminAuthMiddleware.js';
+
+const isValidCoordinate = (lat, lng) =>
+  Number.isFinite(lat) &&
+  Number.isFinite(lng) &&
+  lat >= -90 &&
+  lat <= 90 &&
+  lng >= -180 &&
+  lng <= 180;
+
+// GET /api/issues/map
+export const getMapIssuesPublic = async (req, res) => {
+  try {
+    const { scope = 'all', category, status, priority, q, startDate, endDate, limit = 300 } = req.query;
+    const filter = {};
+
+    if (scope === 'mine') {
+      if (!req.user) {
+        return res.status(401).json({ success: false, message: 'Login required to view your reported issues' });
+      }
+      filter.reportedBy = req.user._id;
+    } else {
+      // Exclude rejected/duplicate from public map unless user is viewing their own
+      filter.status = { $nin: ['Rejected', 'Duplicate'] };
+    }
+
+    if (category && category !== 'All') filter.category = category;
+    if (status && status !== 'All') filter.status = status;
+    if (priority && priority !== 'All') filter.priority = priority;
+
+    if (startDate || endDate) {
+      filter.createdAt = {};
+      if (startDate) filter.createdAt.$gte = new Date(startDate);
+      if (endDate) {
+        const end = new Date(endDate);
+        end.setHours(23, 59, 59, 999);
+        filter.createdAt.$lte = end;
+      }
+    }
+
+    if (q && q.trim()) {
+      const regex = new RegExp(q.trim(), 'i');
+      filter.$or = [
+        { title: regex },
+        { issueCode: regex },
+        { 'location.address': regex },
+        { 'location.ward': regex },
+        { 'location.city': regex },
+        { 'location.district': regex },
+        { 'location.state': regex },
+      ];
+    }
+
+    const issues = await Issue.find(filter)
+      .select('issueCode title description category priority status images location geoLocation upvoteCount commentCount assignedDepartmentName reportedBy createdAt updatedAt resolvedAt')
+      .sort('-createdAt')
+      .limit(Math.min(Number(limit) || 300, 500));
+
+    return res.json({ success: true, count: issues.length, issues });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+// GET /api/issues/nearby?lat=...&lng=...&radius=10
+export const getNearbyIssues = async (req, res) => {
+  try {
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    const radiusKm = Math.min(Math.max(Number(req.query.radius) || 10, 0.5), 100);
+
+    if (!isValidCoordinate(lat, lng)) {
+      return res.status(400).json({ success: false, message: 'Valid lat and lng query parameters are required.' });
+    }
+
+    const issues = await Issue.find({
+      status: { $nin: ['Rejected', 'Duplicate'] },
+      geoLocation: {
+        $near: {
+          $geometry: { type: 'Point', coordinates: [lng, lat] },
+          $maxDistance: radiusKm * 1000,
+        },
+      },
+    })
+      .select('issueCode title description category priority status images location geoLocation upvoteCount createdAt')
+      .limit(100);
+
+    return res.json({ success: true, count: issues.length, issues });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
 
 // GET /api/issues
 export const getIssues = async (req, res) => {
@@ -49,6 +140,14 @@ export const createIssue = async (req, res) => {
     const { title, description, category, priority, address, ward, state, district, city, localBody, lat, lng } = req.body;
     const images = req.files?.map(f => `/uploads/${f.filename}`) || [];
 
+    const parsedLat = lat !== undefined && lat !== '' ? Number(lat) : 28.6139;
+    const parsedLng = lng !== undefined && lng !== '' ? Number(lng) : 77.2090;
+
+    if ((lat !== undefined && lat !== '' && !isValidCoordinate(parsedLat, parsedLng)) ||
+        (lng !== undefined && lng !== '' && !isValidCoordinate(parsedLat, parsedLng))) {
+      return res.status(400).json({ message: 'Invalid GPS coordinates provided.' });
+    }
+
     const count = await Issue.countDocuments();
     const issueCode = `CT-${10433 + count}`;
 
@@ -66,7 +165,11 @@ export const createIssue = async (req, res) => {
         district: district || req.user?.district || 'New Delhi',
         city: city || req.user?.city || 'Delhi',
         localBody: localBody || '',
-        coordinates: { lat: Number(lat) || 28.6139, lng: Number(lng) || 77.2090 },
+        coordinates: { lat: parsedLat, lng: parsedLng },
+      },
+      geoLocation: {
+        type: 'Point',
+        coordinates: [parsedLng, parsedLat], // [longitude, latitude]
       },
       images,
       reportedBy: req.user?._id,
@@ -92,14 +195,7 @@ export const createIssue = async (req, res) => {
       ip: req.ip,
     });
 
-    emitEvent('issue:created', {
-      issueId: issue._id,
-      issueCode: issue.issueCode,
-      title: issue.title,
-      category: issue.category,
-      priority: issue.priority,
-      status: issue.status,
-      location: issue.location,
+    emitIssueEvent('issue:created', issue, {
       actor: req.user?.name || 'Citizen',
       createdAt: issue.createdAt,
     });
@@ -177,6 +273,8 @@ export const addComment = async (req, res) => {
     const comment = await Comment.create({
       issue: req.params.id,
       author: req.user._id,
+      authorName: req.user.name,
+      authorRole: req.user.role,
       text: req.body.text,
       isOfficialResponse: req.user.role !== 'citizen',
     });
@@ -192,14 +290,21 @@ export const addComment = async (req, res) => {
       ip: req.ip,
     });
 
-    emitEvent('issue:commented', {
-      issueId: req.params.id,
-      issueCode: issue?.issueCode,
-      title: issue?.title,
-      actor: req.user?.name || 'Citizen',
-      text: req.body.text,
-      commentCount: issue?.commentCount || 1,
-    });
+    if (issue) {
+      emitIssueEvent('issue:commented', issue, {
+        actor: req.user?.name || 'Citizen',
+        text: req.body.text,
+        commentCount: issue.commentCount || 1,
+        comment,
+      });
+    } else {
+      emitEvent('issue:commented', {
+        issueId: req.params.id,
+        actor: req.user?.name || 'Citizen',
+        text: req.body.text,
+        comment,
+      });
+    }
 
     res.status(201).json(comment);
   } catch (err) {
